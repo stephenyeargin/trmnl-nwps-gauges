@@ -51,28 +51,49 @@ function transform(input) {
   // --------------------------------
   // Helper to reduce time-series data
   // --------------------------------
+  function gcd(a, b) {
+    while (b) [a, b] = [b, a % b];
+    return a;
+  }
+
+  // Encode as a regular grid (start + step + values) instead of per-point
+  // ISO timestamps; gaps on the grid become null.
   function reduceSeries(series, { cutoff, hourlyOnly } = {}) {
     if (!series || !Array.isArray(series.data)) {
-      return { data: [] };
+      return { start: null, step: null, p: [] };
     }
 
-    return {
-      data: series.data
-        .filter(d =>
-          d &&
-          d.validTime &&
-          !d.validTime.includes(':15:00') &&
-          !d.validTime.includes(':45:00') &&
-          (!hourlyOnly || !d.validTime.includes(':30:00')) &&
-          d.primary != null &&
-          d.primary > -9000 && // NOAA missing-data sentinel
-          (!cutoff || Date.parse(d.validTime) >= cutoff)
-        )
-        .map(d => ({
-          t: d.validTime,
-          p: Math.round(d.primary * 100) / 100
-        }))
-    };
+    const points = series.data
+      .filter(d =>
+        d &&
+        d.validTime &&
+        !d.validTime.includes(':15:00') &&
+        !d.validTime.includes(':45:00') &&
+        (!hourlyOnly || !d.validTime.includes(':30:00')) &&
+        d.primary != null &&
+        d.primary > -9000 && // NOAA missing-data sentinel
+        (!cutoff || Date.parse(d.validTime) >= cutoff)
+      )
+      .map(d => [Date.parse(d.validTime), Math.round(d.primary * 100) / 100])
+      .sort((a, b) => a[0] - b[0]);
+
+    if (points.length === 0) {
+      return { start: null, step: null, p: [] };
+    }
+
+    const start = points[0][0];
+    let step = 0;
+    for (let i = 1; i < points.length; i++) {
+      step = gcd(step, points[i][0] - points[i - 1][0]);
+    }
+    step = step || 60 * 60 * 1000;
+
+    const p = new Array((points[points.length - 1][0] - start) / step + 1).fill(null);
+    for (const [t, v] of points) {
+      p[(t - start) / step] = v;
+    }
+
+    return { start, step, p };
   }
 
   // Only keep as much observed history as the user asked to chart, so the
@@ -92,15 +113,13 @@ function transform(input) {
     observed: {
       issuedTime: stageflow?.observed?.issuedTime ?? "",
       primaryUnits: stageflow?.observed?.primaryUnits ?? "",
-      data: reduceSeries(stageflow.observed, {
+      ...reduceSeries(stageflow.observed, {
         cutoff: observedCutoff,
         hourlyOnly: reduceObservedResolution
-      }).data
+      })
     },
 
-    forecast: {
-      data: reduceSeries(stageflow.forecast).data
-    }
+    forecast: reduceSeries(stageflow.forecast)
   };
 
   // -------------------------------

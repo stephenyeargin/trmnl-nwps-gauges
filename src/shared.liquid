@@ -77,34 +77,29 @@
       throw new Error("Gauge flood categories are missing or invalid.");
     }
 
-    // Ensure data is an array
-    if (!Array.isArray(observedData.data)) {
-      console.warn("Observed data is not an array. Defaulting to empty array.");
-      observedData.data = [];
-    }
-
-    if (!Array.isArray(forecastData.data)) {
-      console.warn("Forecast data is not an array. Defaulting to empty array.");
-      forecastData.data = [];
+    function toPoints(series) {
+      if (series && Array.isArray(series.p)) {
+        return series.p.map(function(v, i) {
+          return [series.start + i * series.step, v];
+        });
+      }
+      if (series && Array.isArray(series.data)) {
+        return series.data.map(function(d) {
+          return [Date.parse(d.validTime), d.primary];
+        });
+      }
+      return [];
     }
 
     var now = new Date();
     var daysAgo = new Date(now.getTime() - daysToChart * 24 * 60 * 60 * 1000);
 
-    observedData.data = observedData.data.filter(function(d) {
-      return Date.parse(d.t || d.validTime) <= now.getTime(); // Keep only entries earlier than or equal to now
-    });
-
-    forecastData.data = forecastData.data.filter(function(d) {
-      return Date.parse(d.t || d.validTime) > now.getTime(); // Keep only entries later than now
-    });
-
-    var combinedData = observedData.data
-      .map(function(d) {
-        return [Date.parse(d.t || d.validTime), d.p || d.primary];
+    var combinedData = toPoints(observedData)
+      .filter(function(d) {
+        return d[0] <= now.getTime();
       })
-      .concat(forecastData.data.map(function(d) {
-        return [Date.parse(d.t || d.validTime), d.p || d.primary];
+      .concat(toPoints(forecastData).filter(function(d) {
+        return d[0] > now.getTime();
       }))
       .filter(function(d) {
         // Filter out invalid sentinel values (NOAA uses -9999 for missing data)
